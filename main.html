@@ -3,6 +3,7 @@
 <html lang="en">
     <head>
         <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>Electoral Map</title>
         <script src="https://d3js.org/d3.v4.js"></script>
         <script src="https://d3js.org/d3-queue.v3.min.js"></script>
@@ -25,11 +26,32 @@
 
             svg {
                 display: block;
+                max-width: 100%;
+                height: auto;
             }
 
             .col {
                 padding: 20px;
                 float: left;
+            }
+
+            @media (max-width: 767px) {
+                h1 {
+                    margin: 0.5em 0 0;
+                }
+
+                h2 {
+                    font-size: 1.1em;
+                }
+
+                .col {
+                    float: none;
+                    padding: 0;
+                }
+
+                #winner-img {
+                    text-align: center;
+                }
             }
 
         </style>
@@ -71,15 +93,26 @@
             	left: 10
             };
 
-            var gridPad = 90;
+            // phones get larger text, taller cells and a two-row timeline;
+            // everything is drawn 960 units wide and scaled down to the screen
+            var phoneQuery = window.matchMedia("(max-width: 767px)");
+            var isPhone = phoneQuery.matches;
+
+            var gridPad = isPhone ? 330 : 90;
 
             var width = 1000 - margin.left - margin.right - padding.left - padding.right ;
-            var height = 500 - margin.top - margin.bottom - padding.top - padding.bottom + gridPad;
+            var height = 500 - margin.top - margin.bottom - padding.top - padding.bottom + gridPad + (isPhone ? 300 : 0);
 
             var numRows = 8;
             var numCols = 12;
 
-            var year = "2012";
+            // the layout is chosen on load, so reload (keeping the year) when it changes
+            var year = sessionStorage.getItem("electoral-map-year") || "2012";
+            sessionStorage.removeItem("electoral-map-year");
+            phoneQuery.addListener(function() {
+                sessionStorage.setItem("electoral-map-year", year);
+                window.location.reload();
+            });
 
             // map from state to x,y
             var cellMap = {
@@ -158,6 +191,25 @@
                 .range([margin.left + padding.left, width - margin.left - margin.right - padding.left - padding.right])
                 .domain([19, 0]); 
 
+            // timeline positions, by number of elections before 2016 (0 to 19)
+            var timelineRadius = isPhone ? 26 : 10;
+            var timelineFontSize = isPhone ? 30 : 16;
+            var selectedStroke = isPhone ? 8 : 3;
+
+            function timelineX(electionsAgo) {
+                if (!isPhone) {
+                    return timelineXScale(electionsAgo);
+                }
+                return width / 10 * (9 - electionsAgo % 10 + 0.5);
+            }
+
+            function timelineY(electionsAgo) {
+                if (!isPhone) {
+                    return margin.top + padding.top;
+                }
+                return electionsAgo > 9 ? 45 : 165;
+            }
+
             var colorScale = d3.scaleLinear()
                 .domain([-100, -1, 1, 100]) // (2016 mod 1940) / 4 = 19
                 .range([democratBlue, lightBlue, lightRed, republicanRed]);
@@ -180,11 +232,20 @@
                 .style("opacity", 0)
                 .attr("class", "tooltip"); 
 
+            // touch screens have no hover: the tooltip stays open until the next touch
+            var noHover = window.matchMedia("(hover: none)").matches;
+            document.addEventListener("touchstart", hideTooltip, { passive: true });
+
+            function hideTooltip() {
+                tooltip.style("opacity", 0).html("");
+            }
+
             // define canvas SVG
             var canvas = d3.select("body #canvas")
                 .append("svg")
                 .attr("width", width)
-                .attr("height", height);
+                .attr("height", height)
+                .attr("viewBox", "0 0 " + width + " " + height);
 
             // create grid
             var gridData = [];
@@ -217,14 +278,16 @@
             d3.csv(dataFolder + winnersFileName, function(data) {
                 // create timeline
                 // add dashed lines between all circles except last
-                canvas
+                canvas.selectAll("line")
+                    .data(isPhone ? [[0, 9], [10, 19]] : [[0, 19]])
+                    .enter()
                     .append("line") 
                     // .attr("stroke-width", "9px")
                     .style("stroke", "black")
-                    .attr("x1", timelineXScale(0))
-                    .attr("x2", timelineXScale(19))
-                    .attr("y1", margin.top + padding.top)
-                    .attr("y2", margin.top + padding.top)
+                    .attr("x1", function(d) { return timelineX(d[0]); })
+                    .attr("x2", function(d) { return timelineX(d[1]); })
+                    .attr("y1", function(d) { return timelineY(d[0]); })
+                    .attr("y2", function(d) { return timelineY(d[0]); })
                     .attr("stroke", "#C0C0C0")
                     .attr("stroke-dasharray", "2, 2");
 
@@ -236,12 +299,12 @@
                         return d.YEAR;
                     })
                     .attr("cx", function(d) { 
-                        return timelineXScale((2016 % d.YEAR) / 4);
+                        return timelineX((2016 % d.YEAR) / 4);
                     })
                     .attr("cy", function(d) {
-                        return margin.top + padding.top;
+                        return timelineY((2016 % d.YEAR) / 4);
                     })
-                    .attr("r", 10)
+                    .attr("r", timelineRadius)
                     .attr("fill", function(d) {
                         return d.PARTY == "D" ? colorScale(-100) : colorScale(100);
                     })
@@ -252,20 +315,22 @@
                     })
                     .attr("stroke-width", function(d) {
                         if (d.YEAR == year) {
-                            return 3;
+                            return selectedStroke;
                         }
                     })
                     .attr("class", "timelineCircle")
-                    .on("click", function(d) {
-                        year = d.YEAR;
-                        circle.style("stroke", function(o) {
-                            return o.YEAR == year ? "black" : "white";
-                        });
-                        circle.style("stroke-width", function(o) {
-                            return o.YEAR == year ? 3 : 1;
-                        });
-                        populateGrid(year);
+                    .on("click", selectYear);
+
+                function selectYear(d) {
+                    year = d.YEAR;
+                    circle.style("stroke", function(o) {
+                        return o.YEAR == year ? "black" : "white";
                     });
+                    circle.style("stroke-width", function(o) {
+                        return o.YEAR == year ? selectedStroke : 1;
+                    });
+                    populateGrid(year);
+                }
 
                 var timelineLabels = canvas.selectAll("circle.timelineCircle text")
                     .data(data)
@@ -274,17 +339,37 @@
 
                 timelineLabels
                     .attr("x", function(d) { 
-                        return timelineXScale((2016 % d.YEAR) / 4);
+                        return timelineX((2016 % d.YEAR) / 4);
                     })
                     .attr("y", function(d) {
-                        return margin.top + padding.top + 10*3;
+                        return timelineY((2016 % d.YEAR) / 4) + timelineRadius + timelineFontSize + 4;
                     })
                     .text(function (d) {
                         return d.YEAR;
                     })
                     .attr("text-anchor", "middle")
                     .attr("fill", "#434343")
+                    .attr("font-size", timelineFontSize)
                     .attr("font-family", "serif");
+
+                if (isPhone) {
+                    // finger-sized tap areas over each dot and its year
+                    canvas.selectAll("rect.tapTarget")
+                        .data(data)
+                        .enter()
+                        .append("rect")
+                        .attr("class", "tapTarget")
+                        .attr("x", function(d) {
+                            return timelineX((2016 % d.YEAR) / 4) - width / 20;
+                        })
+                        .attr("y", function(d) {
+                            return timelineY((2016 % d.YEAR) / 4) - 45;
+                        })
+                        .attr("width", width / 10)
+                        .attr("height", 115)
+                        .attr("fill", "transparent")
+                        .on("click", selectYear);
+                }
 
                 populateGrid(year);
 
@@ -350,14 +435,16 @@
                             .attr("border-style", "solid")
                             .attr("border-color", democratsWon ? democratBlue : republicanRed);
 
-                        var legendRects = canvas.selectAll("rect")
+                        var legendY = isPhone ? 270 : margin.top + padding.top + 50;
+                        var legendHeight = isPhone ? 24 : 10;
+                        var legendRects = canvas.selectAll("rect.legendRects")
                             .data(d3.range(numColorRects))
                             .enter()
                             .append("rect");
 
                         var legendRectWidth = 60;
-                        legendRects.attr("y", margin.top + padding.top + 50)
-                            .attr("height", 10)
+                        legendRects.attr("y", legendY)
+                            .attr("height", legendHeight)
                             .attr("x", function(d, i) {
                                 return legendScale(i);    
                             })
@@ -369,19 +456,24 @@
                                 return colorScale(val);
                             });
 
-                        var legendLabels = canvas.selectAll("legendRects")
-                            .data(d3.range(numColorRects))
+                        // on phones, label only the ends and the middle
+                        var legendLabels = canvas.selectAll("text.legendLabels")
+                            .data(isPhone ? [0, numColorRects / 2, numColorRects] : d3.range(numColorRects))
                             .enter()
                             .append("text");
 
                         legendLabels
+                            .attr("class", "legendLabels")
                             .attr("x", function(d, i) { 
-                                return legendScale(i) + legendRectWidth/2;
+                                return isPhone ? legendScale(d) : legendScale(i) + legendRectWidth/2;
                             })
                             .attr("y", function(d) {
-                                return margin.top + padding.top + 50 + 20;
+                                return legendY + (isPhone ? 58 : 20);
                             })
                             .text(function (d) {
+                                if (isPhone) {
+                                    return d == 0 ? "Democrat +100%" : d == numColorRects ? "Republican +100%" : "Even";
+                                }
                                 var f = d3.format(".1f");
                                 var lower = legendColorScale(d);
                                 var upper = legendColorScale(d+1);
@@ -389,7 +481,7 @@
                             })
                             .attr("text-anchor", "middle")
                             .attr("fill", "#434343")
-                            .attr("font-size", "0.6em")
+                            .attr("font-size", isPhone ? 28 : "0.6em")
                             .attr("font-family", "serif");
 
                         var gridSpacing = 10;
@@ -400,7 +492,7 @@
 
                         // grid
                         var gridRectWidth = width/numCols - gridSpacing/2;
-                        var gridRectHeight =  height/numRows - 2*gridSpacing;
+                        var gridRectHeight = isPhone ? gridYScale(1) - gridYScale(0) - gridSpacing/2 : height/numRows - 2*gridSpacing;
                         gridRects
                             .attr("id", function(d){
                                 return "grid_" + d.x.toString() + "_" + d.y.toString();
@@ -425,13 +517,17 @@
                             })
                             .on("mouseover", function(d) {
                                 // hovering <!-- inspired by solution to Studio 5 posted Prof. Ottley. DOA: 3/1/18 -->
+                                hideTooltip();
                                 if (d.data != null) {
                                     var democratWon = d.data.R_Percentage < d.data.D_Percentage;
                                     var stateColor = democratWon ? democratBlue : republicanRed;
                                     var demName = d.data.D_Nominee.toLowerCase();
                                     var repName = d.data.R_Nominee.toLowerCase();
+                                    // keep the tooltip on screen
+                                    var maxLeft = window.pageXOffset + document.documentElement.clientWidth - 160;
+                                    var left = Math.max(0, Math.min(d3.event.pageX - gridRectWidth/2, maxLeft));
                                     var ul = tooltip 
-                                        .style("left", (d3.event.pageX - gridRectWidth/2) + "px")     
+                                        .style("left", left + "px")     
                                         .style("top",  (d3.event.pageY - gridRectHeight/2) + "px")
                                         .style("opacity", .9);
                                         tooltip.append("p")
@@ -451,13 +547,9 @@
                                         .style("color", republicanRed)
                                         .style("font-size", "0.7em")
                                         .style("text-transform", "capitalize");
-                                } else {
-                                    tooltip.style("opacity", 0).html("");  
                                 }
                             })                  
-                            .on("mouseout", function(d) {
-                                tooltip.style("opacity", 0).html("");    
-                            });
+                            .on("mouseout", noHover ? null : hideTooltip);
           
                         canvas.selectAll(".gridData")
                             .data(gridData)
@@ -479,6 +571,8 @@
                             .attr("text-anchor", "middle")
                             .attr("fill", "#434343")
                             .attr("class", "grid")
+                            .attr("font-size", isPhone ? 32 : 16)
+                            .attr("pointer-events", "none")
                             .attr("font-family", "sans-serif");
 
                         canvas.selectAll(".gridData")
@@ -496,10 +590,12 @@
                                 return gridXScale(d.x) + gridRectWidth/2;
                             })
                             .attr("y", function(d) {
-                                return gridYScale(d.y) + 1.5*(gridRectHeight/2);
+                                return gridYScale(d.y) + (isPhone ? 1.65 : 1.5)*(gridRectHeight/2);
                             })
                             .attr("text-anchor", "middle")
-                            .attr("font-size", "0.85em")
+                            .attr("class", "grid")
+                            .attr("font-size", isPhone ? 28 : "0.85em")
+                            .attr("pointer-events", "none")
                             .attr("fill", "#434343")
                             .attr("font-family", "sans-serif");
                     });
